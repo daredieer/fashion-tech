@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Neon Air Painter</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; background: #050505; font-family: 'Inter', sans-serif; overflow: hidden; color: white; }
+        #container { position: relative; width: 100vw; height: 100vh; }
+        
+        /* The video feed - mirrored for natural movement */
+        video { position: absolute; transform: scaleX(-1); width: 100%; height: 100%; object-fit: cover; opacity: 0.2; }
+        /* The drawing canvas - mirrored to match video */
+        canvas { position: absolute; transform: scaleX(-1); width: 100%; height: 100%; top: 0; left: 0; }
+        
+        #ui { 
+            position: absolute; right: 20px; top: 20px; width: 280px; 
+            background: rgba(15, 15, 20, 0.85); backdrop-filter: blur(12px);
+            padding: 25px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.1);
+            z-index: 10; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        h2 { margin: 0 0 10px 0; font-size: 1.4rem; color: #00f2ff; text-transform: uppercase; letter-spacing: 1px; }
+        .instructions { font-size: 0.85rem; color: #ccc; margin-bottom: 20px; line-height: 1.5; }
+        .control-group { margin-bottom: 20px; }
+        label { display: block; font-size: 0.75rem; margin-bottom: 8px; color: #888; text-transform: uppercase; }
+        
+        input[type="range"] { width: 100%; cursor: pointer; }
+        button { 
+            width: 100%; padding: 12px; background: transparent; border: 2px solid #ff007a; 
+            color: #ff007a; border-radius: 8px; cursor: pointer; font-weight: bold; 
+            transition: 0.3s; text-transform: uppercase;
+        }
+        button:hover { background: #ff007a; color: white; }
+        
+        #status { font-size: 0.7rem; color: #74ee15; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+
+    <div id="ui">
+        <h2>Neon Painter</h2>
+        <div class="instructions">
+            ☝️ <b>Point</b> to start drawing<br>
+            ✌️ <b>Peace sign</b> to change color<br>
+            ✊ <b>Fist</b> to clear the canvas
+        </div>
+        
+        <div class="control-group">
+            <label>Brush Size</label>
+            <input type="range" id="lineWidth" min="2" max="25" value="8">
+        </div>
+        
+        <div class="control-group">
+            <label>Glow Intensity</label>
+            <input type="range" id="glow" min="0" max="40" value="20">
+        </div>
+
+        <button onclick="clearCanvas()">Clear Canvas</button>
+        <div id="status">System: Camera Loading...</div>
+    </div>
+
+<script>
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const statusText = document.getElementById('status');
+    
+    let isDrawing = false;
+    let lastX = 0;
+    let lastY = 0;
+    let colorIndex = 0;
+    const palette = ['#00f2ff', '#ff007a', '#74ee15', '#ffe700', '#ffffff'];
+
+    // Off-screen canvas to persist the drawing
+    const drawCanvas = document.createElement('canvas');
+    const drawCtx = drawCanvas.getContext('2d');
+
+    function resize() {
+        canvasElement.width = window.innerWidth;
+        canvasElement.height = window.innerHeight;
+        drawCanvas.width = window.innerWidth;
+        drawCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function clearCanvas() {
+        drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    }
+
+    function onResults(results) {
+        statusText.innerText = "System: Active";
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        
+        // Draw the persistent lines from the off-screen canvas
+        canvasCtx.drawImage(drawCanvas, 0, 0);
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // Key Landmarks
+            const indexTip = landmarks[8];
+            const middleTip = landmarks[12];
+            const wrist = landmarks[0];
+
+            const x = indexTip.x * canvasElement.width;
+            const y = indexTip.y * canvasElement.height;
+
+            // Gesture 1: Peace sign (Change color)
+            const fingerDist = Math.hypot(indexTip.x - middleTip.x, indexTip.y - middleTip.y);
+            
+            // Gesture 2: Fist (Clear)
+            const fistDist = Math.hypot(indexTip.x - wrist.x, indexTip.y - wrist.y);
+
+            if (fistDist < 0.12) {
+                clearCanvas();
+                isDrawing = false;
+            } else if (fingerDist < 0.05) {
+                // Throttle color change
+                if(!this.cd || Date.now() - this.cd > 500) {
+                    colorIndex = (colorIndex + 1) % palette.length;
+                    this.cd = Date.now();
+                }
+                isDrawing = false;
+            } else {
+                // Drawing logic
+                if (isDrawing) {
+                    drawCtx.beginPath();
+                    drawCtx.moveTo(lastX, lastY);
+                    drawCtx.lineTo(x, y);
+                    drawCtx.strokeStyle = palette[colorIndex];
+                    drawCtx.lineWidth = document.getElementById('lineWidth').value;
+                    drawCtx.lineCap = 'round';
+                    drawCtx.lineJoin = 'round';
+                    drawCtx.shadowBlur = document.getElementById('glow').value;
+                    drawCtx.shadowColor = palette[colorIndex];
+                    drawCtx.stroke();
+                }
+                lastX = x;
+                lastY = y;
+                isDrawing = true;
+            }
+
+            // Visual feedback (cursor)
+            canvasCtx.fillStyle = palette[colorIndex];
+            canvasCtx.shadowBlur = 15;
+            canvasCtx.shadowColor = palette[colorIndex];
+            canvasCtx.beginPath();
+            canvasCtx.arc(x, y, 12, 0, Math.PI * 2);
+            canvasCtx.fill();
+        } else {
+            isDrawing = false;
+        }
+        canvasCtx.restore();
+    }
+
+    const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => { await hands.send({image: videoElement}); },
+        width: 1280,
+        height: 720
+    });
+    
+    // Start camera and handle potential errors
+    camera.start().catch(err => {
+        statusText.innerText = "Error: Camera blocked";
+        statusText.style.color = "red";
+    });
+</script>
+</body>
+</html>
